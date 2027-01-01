@@ -167,3 +167,9 @@ Productisation completion means the private repository is implementation-complet
 
 - [x] Raise rustls to the patched 0.23.45 minimum and lockfile version to remove
   the dependency advisory blocking the website-copy merge.
+
+## Website migration and CI
+
+- [x] Restore dependency checks without policy exceptions, pin local MinIO
+  builds, and verify real state recovery and Docker sandbox limits.
+- [x] Prepare Cloudflare Pages hosting and fixed-destination legacy redirects.

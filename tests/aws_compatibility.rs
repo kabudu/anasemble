@@ -22,7 +22,7 @@ use tokio_postgres_rustls::MakeRustlsConnect;
 #[test]
 #[ignore = "requires tagged ephemeral AWS fixtures"]
 fn aws_remote_state_profiles_restore_and_rollback_over_tls() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let postgres_uri = required("ANASEMBLE_AWS_POSTGRES_URI");
     let postgres_ca = std::fs::read(required("ANASEMBLE_AWS_POSTGRES_CA")).unwrap();
     let redis_url = required("ANASEMBLE_AWS_REDIS_URL");
@@ -349,12 +349,13 @@ fn postgres_client(uri: &str, ca_pem: &[u8]) -> Client {
     for certificate in certificates {
         roots.add(certificate).unwrap();
     }
-    let config =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let config = ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     Client::connect(uri, MakeRustlsConnect::new(config)).unwrap()
 }
 

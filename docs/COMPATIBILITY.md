@@ -49,6 +49,11 @@ Distribution v2, Docker Engine 29, Kubernetes 1.36, kubectl 1.36, and kind 0.32.
 PostgreSQL, MinIO, Redis, registry, client, Debian, and kind node images are
 selected by immutable digest in local CI and the destructive tests. A tag or
 newer compatible-looking version is not automatically supported.
+See [MinIO fixtures](MINIO_FIXTURES.md) for the pinned local rebuild.
+The S3 adapter now uses the AWS SDK with path-style addressing and explicit
+credentials. The local MinIO tests do not requalify the remote AWS profile.
+Keys with empty, dot, or parent components are rejected. A truncated list
+without a usable continuation token is refused before prefix deletion.
 
 ## Protocol and configuration compatibility
 

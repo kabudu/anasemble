@@ -9,9 +9,10 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::{StreamExt, TryStreamExt};
-use object_store::{
-    ObjectStore, ObjectStoreExt, PutPayload, aws::AmazonS3Builder, path::Path as ObjectPath,
+use aws_sdk_s3::{
+    Client as S3Client,
+    config::{BehaviorVersion, Credentials, Region, timeout::TimeoutConfig},
+    primitives::ByteStream,
 };
 use postgres::{Client, IsolationLevel, NoTls};
 use redis::{Commands, Connection};
@@ -276,7 +277,7 @@ impl PostgresAdapter {
                 .add(certificate)
                 .map_err(|_| invalid("PostgreSQL TLS CA certificate is invalid"))?;
         }
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let tls = ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(|_| invalid("PostgreSQL TLS protocol configuration is invalid"))?
@@ -661,7 +662,8 @@ impl TransactionalStateAdapter for PostgresAdapter {
 }
 
 pub struct S3Adapter {
-    store: object_store::aws::AmazonS3,
+    store: S3Client,
+    bucket: String,
     runtime: tokio::runtime::Runtime,
     prefix: String,
 }
@@ -697,24 +699,42 @@ impl S3Adapter {
                 "S3-compatible endpoints require HTTPS except for loopback evaluation",
             ));
         }
-        let mut builder = AmazonS3Builder::new()
-            .with_endpoint(endpoint)
-            .with_region(region)
-            .with_bucket_name(bucket)
-            .with_access_key_id(access_key)
-            .with_secret_access_key(secret_key)
-            .with_virtual_hosted_style_request(false)
-            .with_allow_http(loopback_http);
-        if let Some(token) = session_token {
-            if token.is_empty() {
-                return Err(invalid("S3 session token must not be empty when supplied"));
-            }
-            builder = builder.with_token(token);
+        if session_token == Some("") || bucket.is_empty() || bucket.contains('/') {
+            return Err(invalid("invalid S3 bucket or session token"));
         }
-        let store = builder.build().map_err(backend)?;
+        let target = url::Url::parse(endpoint).map_err(backend)?;
+        if !target.username().is_empty()
+            || target.password().is_some()
+            || target.query().is_some()
+            || target.fragment().is_some()
+            || (loopback_http && !matches!(target.host_str(), Some("127.0.0.1" | "localhost")))
+        {
+            return Err(invalid("invalid S3 endpoint"));
+        }
+        let credentials = Credentials::new(
+            access_key,
+            secret_key,
+            session_token.map(str::to_owned),
+            None,
+            "anasemble",
+        );
+        let config = aws_sdk_s3::Config::builder()
+            .behavior_version(BehaviorVersion::latest())
+            .endpoint_url(endpoint)
+            .region(Region::new(region.to_owned()))
+            .credentials_provider(credentials)
+            .force_path_style(true)
+            .timeout_config(
+                TimeoutConfig::builder()
+                    .operation_timeout(Duration::from_secs(30))
+                    .build(),
+            )
+            .build();
+        let store = S3Client::from_conf(config);
         let runtime = tokio::runtime::Runtime::new().map_err(Error::Io)?;
         Ok(Self {
             store,
+            bucket: bucket.into(),
             runtime,
             prefix: prefix.into(),
         })
@@ -723,51 +743,98 @@ impl S3Adapter {
         if payload.len() > MAX_STATE_BYTES {
             return Err(invalid("S3 object exceeds state byte bound"));
         }
-        let path = object_path(key)?;
+        validate_key(key)?;
         self.runtime
-            .block_on(self.store.put(&path, PutPayload::from(payload.to_vec())))
+            .block_on(
+                self.store
+                    .put_object()
+                    .bucket(&self.bucket)
+                    .key(key)
+                    .body(ByteStream::from(payload.to_vec()))
+                    .send(),
+            )
             .map_err(backend)?;
         Ok(())
     }
     pub fn get_object(&self, key: &str) -> Result<Vec<u8>, Error> {
-        let path = object_path(key)?;
-        let result = self
-            .runtime
-            .block_on(self.store.get(&path))
-            .map_err(backend)?;
-        if result.meta.size > MAX_STATE_BYTES as u64 {
-            return Err(invalid("S3 object exceeds state byte bound"));
-        }
-        let payload = self.runtime.block_on(result.bytes()).map_err(backend)?;
-        if payload.len() > MAX_STATE_BYTES {
-            return Err(invalid("S3 object exceeded its bounded metadata size"));
-        }
-        Ok(payload.to_vec())
+        validate_key(key)?;
+        self.runtime.block_on(async {
+            let mut response = self
+                .store
+                .get_object()
+                .bucket(&self.bucket)
+                .key(key)
+                .send()
+                .await
+                .map_err(backend)?;
+            let size = response
+                .content_length()
+                .and_then(|v| usize::try_from(v).ok())
+                .filter(|v| *v <= MAX_STATE_BYTES)
+                .ok_or_else(|| invalid("invalid S3 object size"))?;
+            let mut data = Vec::new();
+            while let Some(chunk) = response.body.try_next().await.map_err(backend)? {
+                if chunk.len() > size - data.len() {
+                    return Err(invalid("S3 object exceeded its bounded metadata size"));
+                }
+                data.extend_from_slice(&chunk);
+            }
+            if data.len() != size {
+                return Err(invalid("truncated S3 object"));
+            }
+            Ok(data)
+        })
     }
-    fn metadata(&self, prefix: &str) -> Result<Vec<object_store::ObjectMeta>, Error> {
-        let path = ObjectPath::parse(prefix).map_err(backend)?;
-        let objects: Vec<object_store::ObjectMeta> = self
-            .runtime
-            .block_on(
-                self.store
-                    .list(Some(&path))
-                    .take(MAX_STATE_ITEMS + 1)
-                    .try_collect(),
-            )
-            .map_err(backend)?;
-        if objects.len() > MAX_STATE_ITEMS {
-            return Err(invalid("S3 prefix exceeds item bound"));
+    fn metadata(&self, prefix: &str) -> Result<BTreeMap<String, String>, Error> {
+        validate_prefix(prefix)?;
+        let mut objects = BTreeMap::new();
+        let mut token = None;
+        loop {
+            let page = self
+                .runtime
+                .block_on(
+                    self.store
+                        .list_objects_v2()
+                        .bucket(&self.bucket)
+                        .prefix(prefix)
+                        .set_continuation_token(token)
+                        .max_keys(1000)
+                        .send(),
+                )
+                .map_err(backend)?;
+            for object in page.contents() {
+                let key = object.key().ok_or_else(|| invalid("missing S3 key"))?;
+                validate_key(key)?;
+                if !key.starts_with(prefix)
+                    || objects.len() >= MAX_STATE_ITEMS
+                    || objects
+                        .insert(key.into(), object.e_tag().unwrap_or_default().into())
+                        .is_some()
+                {
+                    return Err(invalid("invalid or oversized S3 listing"));
+                }
+            }
+            match page.is_truncated() {
+                Some(false) => return Ok(objects),
+                Some(true) if !page.contents().is_empty() => {
+                    token = Some(
+                        page.next_continuation_token()
+                            .filter(|t| !t.is_empty())
+                            .ok_or_else(|| invalid("missing S3 continuation token"))?
+                            .to_owned(),
+                    );
+                }
+                _ => return Err(invalid("incomplete S3 listing")),
+            }
         }
-        Ok(objects)
     }
 
     fn capture(&self, prefix: &str) -> Result<Vec<StateItem>, Error> {
         let mut items = Vec::new();
-        for object in self.metadata(prefix)? {
-            let key = object.location.to_string();
+        for (key, etag) in self.metadata(prefix)? {
             let payload = self.get_object(&key)?;
             let mut fields = BTreeMap::new();
-            fields.insert("etag".into(), object.e_tag.unwrap_or_default());
+            fields.insert("etag".into(), etag);
             items.push(StateItem {
                 key,
                 fields,
@@ -801,9 +868,15 @@ impl S3Adapter {
         Ok(())
     }
     fn delete_prefix(&self, prefix: &str) -> Result<(), Error> {
-        for object in self.metadata(prefix)? {
+        for key in self.metadata(prefix)?.into_keys() {
             self.runtime
-                .block_on(self.store.delete(&object.location))
+                .block_on(
+                    self.store
+                        .delete_object()
+                        .bucket(&self.bucket)
+                        .key(key)
+                        .send(),
+                )
                 .map_err(backend)?;
         }
         Ok(())
@@ -970,7 +1043,7 @@ impl RedisStreamAdapter {
         } else {
             validate_loopback_redis(url)?;
         }
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let client = redis::Client::open(url).map_err(backend)?;
         let connection = client
             .get_connection_with_timeout(Duration::from_secs(10))
@@ -1494,8 +1567,14 @@ fn value_bytes(value: redis::Value) -> Result<Vec<u8>, Error> {
         _ => Err(invalid("Redis stream value is not binary data")),
     }
 }
-fn object_path(value: &str) -> Result<ObjectPath, Error> {
-    ObjectPath::parse(value).map_err(backend)
+fn validate_key(key: &str) -> Result<(), Error> {
+    if key.len() > 1024
+        || key.chars().any(char::is_control)
+        || key.split('/').any(|s| matches!(s, "" | "." | ".."))
+    {
+        return Err(invalid("invalid S3 key"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

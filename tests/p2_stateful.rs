@@ -150,7 +150,7 @@ fn representative_http_recovery_binds_and_restores_all_p2_backends() {
             "MINIO_ROOT_PASSWORD=p2-secret-password",
             "--publish",
             "127.0.0.1::9000",
-            "quay.io/minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e",
+            "sha256:0eec97a3413d615371f5f85216cb5bf862bb959fe4fa2d3e143fc04518df3956",
             "server",
             "/data",
         ],
@@ -167,7 +167,7 @@ fn representative_http_recovery_binds_and_restores_all_p2_backends() {
                 &format!("container:{}", minio_container.name),
                 "--env",
                 "MC_HOST_local=http://p2-access:p2-secret-password@127.0.0.1:9000",
-                "minio/mc:RELEASE.2025-08-13T08-35-41Z",
+                "sha256:d93e06522b2cf21ac267bbe8a9c0220f7508d9caa20637e4de6e0a469d2dbc14",
                 "mb",
                 &format!("local/{bucket_name}"),
             ])
@@ -193,6 +193,17 @@ fn representative_http_recovery_binds_and_restores_all_p2_backends() {
     s3_adapter
         .put_object("active/old.txt", b"previous-object")
         .unwrap();
+    for invalid in [
+        "source/../active/key",
+        "/outside",
+        "source//key",
+        "source/./key",
+    ] {
+        assert!(s3_adapter.put_object(invalid, b"invalid").is_err());
+    }
+    s3_adapter
+        .put_object("active-other/safe", b"untouched")
+        .unwrap();
     let s3_snapshot = s3_adapter.snapshot().unwrap();
     let s3_plan = s3_adapter.plan(&s3_snapshot, "active/").unwrap();
     let s3_receipt = s3_adapter.restore(&s3_snapshot, &s3_plan).unwrap();
@@ -201,6 +212,10 @@ fn representative_http_recovery_binds_and_restores_all_p2_backends() {
         b"avatar-v2"
     );
     s3_adapter.rollback(&s3_receipt).unwrap();
+    assert_eq!(
+        s3_adapter.get_object("active-other/safe").unwrap(),
+        b"untouched"
+    );
     assert_eq!(
         s3_adapter.get_object("active/old.txt").unwrap(),
         b"previous-object"
