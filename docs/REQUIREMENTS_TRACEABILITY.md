@@ -2,6 +2,7 @@
 
 | ID | Requirement | Design | Verification |
 |---|---|---|---|
+| CI-S3 | Keep recovery verification on real, pinned MinIO | AWS SDK, bounded streaming and scoped listings | `tests/p2_stateful.rs`, `tests/reference_workflow.rs`, `scripts/ci-local.sh` |
 | SEM-1 | Recover after total artifact loss | isolated recovery harness | `test_fresh_process_is_deterministic_and_receives_only_workspace` |
 | REL-1 | Use independent semantic fragments | distributor/provenance graph | domain-loss tests |
 | SEM-2 | Generate non-identical replacement | bounded DSL synthesizer | forbidden/candidate digest comparison in certificate |

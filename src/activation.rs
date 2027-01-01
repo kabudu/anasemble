@@ -165,6 +165,8 @@ impl DockerSandbox {
             "max-size=1m".into(),
             "--log-opt".into(),
             "max-file=1".into(),
+            "--log-opt".into(),
+            "compress=false".into(),
         ];
         for capability in &request.policy.linux_capabilities {
             args.extend(["--cap-add".into(), capability.clone()]);

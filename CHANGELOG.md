@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Move the site to https://anasemble.deliberium.ai/ with legacy URL redirects.
+- Refresh dependencies, use the AWS SDK for bounded S3 operations and AWS-LC
+  for rustls. Pin source-built MinIO fixtures for local recovery gates.
+
 - Raise the rustls minimum and locked version to 0.23.45 to fix
   RUSTSEC-2026-0285, which allowed TLS 1.3 handshake messages at the wrong
   encryption level.

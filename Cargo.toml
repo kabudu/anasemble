@@ -29,19 +29,18 @@ publish = ["crates-io"]
 [dependencies]
 chacha20poly1305 = "0.11.0"
 ed25519-dalek = "3.0.0"
-futures-util = "0.3.33"
 hex = "0.4.3"
 hmac = "0.13.0"
 jiff = "0.2.35"
-object_store = { version = "0.14.1", default-features = false, features = ["aws"] }
+aws-sdk-s3 = { version = "1.168.0", default-features = false, features = ["default-https-client", "rt-tokio"] }
 postgres = "0.19.14"
 redis = { version = "1.5.0", features = ["tls-rustls"] }
-rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11.0"
 tokio = { version = "1.53.1", features = ["rt-multi-thread"] }
-tokio-postgres-rustls = { version = "0.14.0", default-features = false, features = ["ring"] }
+tokio-postgres-rustls = { version = "0.14.0", default-features = false, features = ["aws-lc-rs"] }
 ureq = { version = "3.4.0", default-features = false, features = ["rustls"] }
 url = "2.5.7"
 wasm-encoder = { version = "0.256.0", default-features = false, features = ["std"] }
@@ -57,6 +56,11 @@ anasemble-verification = { path = "crates/anasemble-verification", version = "0.
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+# Keep Linux test executables within the installer's 256 MiB limit.
+# Preserve source locations, debug assertions and overflow checks.
+[profile.test]
+debug = "line-tables-only"
 
 [profile.release]
 codegen-units = 1

@@ -21,10 +21,8 @@ use common::{build_workspace, write_json};
 
 const POSTGRES_IMAGE: &str =
     "postgres@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15";
-const MINIO_IMAGE: &str =
-    "quay.io/minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e";
-const MC_IMAGE: &str =
-    "minio/mc@sha256:a7fe349ef4bd8521fb8497f55c6042871b2ae640607cf99d9bede5e9bdf11727";
+const MINIO_IMAGE: &str = "sha256:0eec97a3413d615371f5f85216cb5bf862bb959fe4fa2d3e143fc04518df3956";
+const MC_IMAGE: &str = "sha256:d93e06522b2cf21ac267bbe8a9c0220f7508d9caa20637e4de6e0a469d2dbc14";
 const REDIS_IMAGE: &str =
     "redis@sha256:9d317178eceac8454a2284a9e6df2466b93c745529947f0cd42a0fa9609d7005";
 const REGISTRY_IMAGE: &str =
