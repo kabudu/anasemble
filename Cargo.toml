@@ -29,7 +29,6 @@ publish = ["crates-io"]
 [dependencies]
 chacha20poly1305 = "0.11.0"
 ed25519-dalek = "3.0.0"
-
 hex = "0.4.3"
 hmac = "0.13.0"
 jiff = "0.2.35"
@@ -57,6 +56,11 @@ anasemble-verification = { path = "crates/anasemble-verification", version = "0.
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+# Keep Linux test executables within the installer's 256 MiB limit.
+# Preserve source locations, debug assertions and overflow checks.
+[profile.test]
+debug = "line-tables-only"
 
 [profile.release]
 codegen-units = 1
